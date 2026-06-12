@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "MA Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches corp.sec.state.ma.us business entities by incrementing identification numbers and saves results to a local backend.",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": ["http://148.230.90.86:4123/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://corp.sec.state.ma.us/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MA Business Search Collector"
+  }
+}

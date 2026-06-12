@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "AL Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches arc-sos.state.al.us business entities by incrementing entity ID numbers and saves results to a local backend.",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": ["http://148.230.90.86:4123/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://arc-sos.state.al.us/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AL Business Search Collector"
+  }
+}

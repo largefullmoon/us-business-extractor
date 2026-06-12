@@ -1,0 +1,13 @@
+{
+  "name": "pa-business-search-backend",
+  "version": "1.0.0",
+  "description": "Simple API that stores PA business search results (deduplicated by file number)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "mongodb": "^7.3.0"
+  }
+}
