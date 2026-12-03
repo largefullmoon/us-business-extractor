@@ -3,15 +3,28 @@
   "name": "MO Business Search Collector",
   "version": "1.0.0",
   "description": "Searches bsd.sos.mo.gov business entities by incrementing charter numbers (LC...) and saves results to a local backend.",
-  "permissions": ["storage", "activeTab", "scripting"],
-  "host_permissions": ["http://148.230.90.86:4123/*", "https://bsd.sos.mo.gov/*"],
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://bsd.sos.mo.gov/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://bsd.sos.mo.gov/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://bsd.sos.mo.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],

@@ -55,18 +55,25 @@ h1 {
   color: #475569;
 }
 
-#startNumber {
+#startNumber,
+#method {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   font-size: 14px;
   margin-bottom: 10px;
+  background: #fff;
 }
-#startNumber:focus {
+#startNumber:focus,
+#method:focus {
   outline: none;
   border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+#method:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .buttons {
@@ -92,6 +99,8 @@ button.primary { background: #2563eb; color: #fff; }
 button.primary:not(:disabled):hover { background: #1d4ed8; }
 button.danger { background: #ef4444; color: #fff; }
 button.danger:not(:disabled):hover { background: #dc2626; }
+button.secondary { background: #e2e8f0; color: #334155; }
+button.secondary:not(:disabled):hover { background: #cbd5e1; }
 
 .stats {
   display: grid;

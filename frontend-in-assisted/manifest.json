@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "IN Business Collector (Assisted)",
+  "version": "1.0.0",
+  "description": "While you browse inbiz.in.gov, saves each business details page you open to the local backend and offers a Next link.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://inbiz.in.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://inbiz.in.gov/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "IN Business Collector (Assisted)"
+  }
+}

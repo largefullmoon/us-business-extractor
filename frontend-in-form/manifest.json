@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "IN Business Collector (Search Form)",
+  "version": "1.0.0",
+  "description": "Searches inbiz.in.gov by Business ID through the site's search form, opens each result and saves its details to the local backend.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://inbiz.in.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://inbiz.in.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "IN Business Collector (Search Form)"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "MT Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches biz.sosmt.gov business records by incrementing filing numbers (Page or API method) and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://biz.sosmt.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://biz.sosmt.gov/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://biz.sosmt.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MT Business Search Collector"
+  }
+}

@@ -92,6 +92,8 @@ button.primary { background: #2563eb; color: #fff; }
 button.primary:not(:disabled):hover { background: #1d4ed8; }
 button.danger { background: #ef4444; color: #fff; }
 button.danger:not(:disabled):hover { background: #dc2626; }
+button.secondary { background: #e2e8f0; color: #334155; }
+button.secondary:not(:disabled):hover { background: #cbd5e1; }
 
 .stats {
   display: grid;

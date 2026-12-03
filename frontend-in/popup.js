@@ -5,7 +5,8 @@
  * and listens for PROGRESS broadcasts to live-update stats and the log.
  */
 
-const SEARCH_PAGE_PATTERN = /^https:\/\/bsd\.sos\.in\.gov\//;
+// Any inbiz.in.gov page: the run moves between business detail pages.
+const SEARCH_PAGE_PATTERN = /^https:\/\/inbiz\.in\.gov\//;
 const STORAGE_KEY = 'inCollectorState';
 const ID_LENGTH = 15;
 
@@ -15,6 +16,7 @@ const els = {
   startNumber: document.getElementById('startNumber'),
   startBtn: document.getElementById('startBtn'),
   stopBtn: document.getElementById('stopBtn'),
+  exportBtn: document.getElementById('exportBtn'),
   statCurrent: document.getElementById('statCurrent'),
   statFound: document.getElementById('statFound'),
   statSaved: document.getElementById('statSaved'),
@@ -53,14 +55,16 @@ async function init() {
 
 els.startBtn.addEventListener('click', async () => {
   const value = els.startNumber.value.trim();
+  // Indiana Business IDs are 15 digits, e.g. 202610232050072.
   if (!/^\d{1,15}$/.test(value)) {
-    appendLog('Please enter a business ID like 202606042007321.', 'error');
+    appendLog('Enter a Business ID of up to 15 digits, e.g. 202610232050072.', 'error');
     return;
   }
   els.log.textContent = '';
   try {
     const resp = await chrome.tabs.sendMessage(activeTabId, {
       type: 'START',
+      baseValue: value,
       baseNumber: value,
     });
     if (resp && resp.state) renderState(resp.state);
@@ -82,9 +86,9 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message && message.type === 'PROGRESS') {
     renderState(message.state);
     if (message.logLine) {
-      const cls = /error|unreachable|not solved/i.test(message.logLine)
+      const cls = /error|unreachable/i.test(message.logLine)
         ? 'error'
-        : /saved|Hit/i.test(message.logLine)
+        : /saved|already stored|Hit/i.test(message.logLine)
           ? 'hit'
           : 'miss';
       appendLog(message.logLine, cls);
@@ -93,8 +97,12 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 function renderState(state) {
+  // Show the full 15-digit Business ID being opened.
   els.statCurrent.textContent =
-    state.currentNumber != null ? pad(state.currentNumber) : '–';
+    state.currentId ||
+    (state.currentNumber != null
+      ? String(state.currentNumber).padStart(ID_LENGTH, '0')
+      : '–');
   els.statFound.textContent = state.found ?? 0;
   els.statSaved.textContent = state.saved ?? 0;
   els.statDupes.textContent = state.duplicates ?? 0;
@@ -111,9 +119,7 @@ function renderState(state) {
     els.stopBtn.disabled = true;
   }
 
-  if (state.baseNumber != null && !els.startNumber.value) {
-    els.startNumber.value = pad(state.baseNumber);
-  }
+  // The start field is left exactly as typed; progress shows in "Current".
 }
 
 function setBadge(text, cls) {
@@ -127,4 +133,42 @@ function appendLog(line, cls) {
   if (cls) div.className = cls;
   els.log.appendChild(div);
   els.log.scrollTop = els.log.scrollHeight;
+}
+
+// ---------- CSV export ----------
+
+els.exportBtn.addEventListener('click', async () => {
+  els.exportBtn.disabled = true;
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: 'EXPORT_CSV' });
+    if (!resp || !resp.ok) {
+      throw new Error((resp && resp.error) || 'No response from background');
+    }
+    if (resp.count === 0) {
+      appendLog('Nothing to export yet — no saved records.', 'miss');
+      return;
+    }
+    downloadCsv(resp.csv, resp.filename);
+    appendLog(
+      `Exported ${resp.count != null ? resp.count : 'all'} records to ${resp.filename}`,
+      'hit'
+    );
+  } catch (err) {
+    appendLog(`Export failed: ${err.message}`, 'error');
+  } finally {
+    els.exportBtn.disabled = false;
+  }
+});
+
+/** Hands the CSV text to the browser as a regular .csv file download. */
+function downloadCsv(csv, filename) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="popup.css" />
+  <style>
+    .toggle { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; font-weight: 600; }
+    .hint { font-size: 12px; color: #5b6573; margin: 0 0 12px; line-height: 1.45; }
+    .row { display: flex; gap: 8px; }
+    .row input { flex: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>IN Assisted Collector</h1>
+    <span id="statusBadge" class="badge idle">Off</span>
+  </header>
+
+  <label class="toggle"><input type="checkbox" id="enabled" /> Save business pages I open</label>
+  <p class="hint">Open a business on inbiz.in.gov and it is saved automatically. Use the <b>Next</b> button on the page to go to the following ID. Nothing is opened or clicked for you.</p>
+
+  <section class="controls">
+    <label for="openId">Open a Business ID</label>
+    <div class="row">
+      <input type="text" id="openId" inputmode="numeric" maxlength="15" placeholder="e.g. 202610232050106" />
+      <button id="openBtn" class="primary">Open</button>
+    </div>
+    <div class="buttons">
+      <button id="exportBtn" class="secondary">Export CSV</button>
+      <button id="resetBtn" class="secondary">Reset counters</button>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><span id="statSaved">0</span><label>Saved</label></div>
+    <div class="stat"><span id="statDupes">0</span><label>Dupes</label></div>
+    <div class="stat"><span id="statNotFound">0</span><label>Not found</label></div>
+    <div class="stat"><span id="statStreak">0</span><label>Miss streak</label></div>
+  </section>
+
+  <section class="log-section">
+    <label>Last saved</label>
+    <div id="log"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

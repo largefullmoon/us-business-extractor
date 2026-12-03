@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "CA Business Search Collector",
+  "version": "1.0.0",
+  "description": "Looks up California SOS (bizfileonline) business entities by incrementing file numbers (B-numbers) via the site's JSON API and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://bizfileonline.sos.ca.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://bizfileonline.sos.ca.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CA Business Search Collector"
+  }
+}

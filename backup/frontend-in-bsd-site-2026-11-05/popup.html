@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>IN Business Collector</h1>
+    <span id="statusBadge" class="badge idle">Idle</span>
+  </header>
+
+  <div id="wrongPage" class="warning hidden">
+    Open <strong>bsd.sos.in.gov/publicbusinesssearch</strong> in the active tab to use this extension.
+  </div>
+
+  <section class="controls">
+    <label for="startNumber">Start business ID</label>
+    <input type="text" id="startNumber" inputmode="numeric" maxlength="15" placeholder="e.g. 202606042007321" />
+    <div class="buttons">
+      <button id="startBtn" class="primary">Start</button>
+      <button id="stopBtn" class="danger" disabled>Stop</button>
+      <button id="exportBtn" class="secondary">Export CSV</button>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><span id="statCurrent">–</span><label>Current #</label></div>
+    <div class="stat"><span id="statFound">0</span><label>Found</label></div>
+    <div class="stat"><span id="statSaved">0</span><label>Saved</label></div>
+    <div class="stat"><span id="statDupes">0</span><label>Dupes</label></div>
+    <div class="stat"><span id="statStreak">0/30</span><label>Miss streak</label></div>
+  </section>
+
+  <section class="log-section">
+    <label>Activity</label>
+    <div id="log"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

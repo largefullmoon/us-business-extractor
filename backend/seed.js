@@ -4,7 +4,8 @@
  *
  * Line format:
  *   docid;NAME;ADDRESS;;CITY;STATE;ZIP;url;;
- *   (MA exports have a trailing comma on the city: "ROCKLAND,")
+ *   (MA exports have a trailing comma on the city: "ROCKLAND,";
+ *    OH exports carry the filing date YYYY-MM-DD instead of a url)
  *
  * Records are deduplicated by (category, fileNumber) — lines that already
  * exist in the database are skipped, so re-running is safe.
@@ -22,7 +23,15 @@ const MONGO_URL = process.env.MONGO_URL || 'mongodb://127.0.0.1:27017';
 const MONGO_DB = process.env.MONGO_DB || 'pa_business_search';
 const COLLECTION = 'businesses';
 
-const STATE_NAMES = { PA: 'PENNSYLVANIA', MA: 'MASSACHUSETTS', MO: 'MISSOURI' };
+const STATE_NAMES = {
+  PA: 'PENNSYLVANIA',
+  MA: 'MASSACHUSETTS',
+  MO: 'MISSOURI',
+  IN: 'INDIANA',
+  AL: 'ALABAMA',
+  OH: 'OHIO',
+  IL: 'ILLINOIS',
+};
 
 const file = process.argv[2] || path.join(__dirname, 'data', 'pa-2026-06-08.txt');
 const category = (process.argv[3] || path.basename(file).slice(0, 2)).toLowerCase();
@@ -41,7 +50,12 @@ function parseLine(line) {
   const city = parts[4].trim().replace(/,$/, '');
   const state = parts[5].trim();
   const zip = parts[6].trim();
-  const sourceUrl = (parts[7] || '').trim();
+  // 8th column: PA/MA/MO/IN/AL exports carry a source URL; OH exports carry
+  // the filing date (YYYY-MM-DD).
+  const extra = (parts[7] || '').trim();
+  const isDate = /^\d{4}-\d{2}-\d{2}$/.test(extra);
+  const sourceUrl = isDate ? '' : extra;
+  const initialFilingDate = isDate ? extra : '';
 
   const address = [street, street2, [city, state].filter(Boolean).join(', '), zip]
     .filter(Boolean)
@@ -53,7 +67,7 @@ function parseLine(line) {
     fileNumber,
     name,
     formerName: '',
-    initialFilingDate: '',
+    initialFilingDate,
     status: '',
     entityType: '',
     formedIn: STATE_NAMES[state] || state,

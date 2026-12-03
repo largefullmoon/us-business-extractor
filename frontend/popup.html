@@ -17,9 +17,15 @@
   <section class="controls">
     <label for="startNumber">Start number (file number)</label>
     <input type="number" id="startNumber" min="0" placeholder="e.g. 4227868" />
+    <label for="method">Scrape method</label>
+    <select id="method">
+      <option value="dom">Page — type &amp; read results</option>
+      <option value="api">API — direct requests (faster)</option>
+    </select>
     <div class="buttons">
       <button id="startBtn" class="primary">Start</button>
       <button id="stopBtn" class="danger" disabled>Stop</button>
+      <button id="exportBtn" class="secondary">Export CSV</button>
     </div>
   </section>
 
@@ -28,7 +34,7 @@
     <div class="stat"><span id="statFound">0</span><label>Found</label></div>
     <div class="stat"><span id="statSaved">0</span><label>Saved</label></div>
     <div class="stat"><span id="statDupes">0</span><label>Dupes</label></div>
-    <div class="stat"><span id="statStreak">0/30</span><label>Miss streak</label></div>
+    <div class="stat"><span id="statStreak">0</span><label>Miss streak</label></div>
   </section>
 
   <section class="log-section">

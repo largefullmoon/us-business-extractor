@@ -1,45 +1,46 @@
 /**
- * Content script for https://bsd.sos.mo.gov/BusinessEntity/BESearch.aspx?SearchType=0
+ * Content script for https://bsd.sos.mo.gov/BusinessEntity/BusinessEntityDetail.aspx
+ *
+ * Missouri SOS business-entity lookup, DETAIL-BY-ID. The content script runs on
+ * bsd.sos.mo.gov and GETs the entity's detail page directly (same-origin, no
+ * CORS):
+ *   GET https://bsd.sos.mo.gov/BusinessEntity/BusinessEntityDetail.aspx?page=beSearch&ID=<id>
+ * The returned HTML is parsed (the General panel: Name, Charter No., Type,
+ * Status, Date Formed, Registered Agent, Principal Office Address, …) into the
+ * same record shape every other state collector produces, and saved under
+ * category "mo".
  *
  * Automation loop:
- *   1. Receives a starting charter number from the popup (e.g. LC014734325 —
- *      a letter prefix plus a 9-digit zero-padded number).
- *   2. Types it into the Business ID field and submits the search. Both
- *      happen back-to-back in the page's MAIN world (via the background
- *      worker + chrome.scripting), so the postback is identical to a
- *      manual search — see SUBMIT_SEARCH in background.js.
- *   3. The site is an ASP.NET WebForms app (Telerik RadGrid): a search can
- *      update the page in-place OR trigger a full page reload. Both are
- *      handled — state lives in chrome.storage.local, and `pendingQuery`
- *      marks a search whose result must be evaluated after a reload.
- *   4. A result counts as a hit only when the first row of the results
- *      grid has a Charter No. equal to the searched number. That row's
- *      business name, type, status, created date and registered agent are
- *      sent to the backend with category "mo".
- *   5. The numeric part is incremented by 1 (prefix kept) and the search
- *      repeats; stops after 30 consecutive misses (a hit resets the
- *      streak — same rule as the PA/MA collectors).
+ *   1. Receives a starting internal entity ID from the popup (e.g. 5144962 —
+ *      the ?ID= value, NOT the charter number).
+ *   2. GETs the detail page for that id and parses it. A hit = the page carries
+ *      an entity name / charter number.
+ *   3. On a hit the record is saved (category "mo"); the full parsed panel text
+ *      is also kept in `raw`.
+ *   4. The id is incremented by 1 and the loop repeats. There is NO miss limit
+ *      — the run continues until you press Stop. A transient fetch error backs
+ *      off and retries the SAME id.
+ *
+ * State is persisted in chrome.storage.local so a manual reload is survivable.
  */
 
 (() => {
   if (window.__moCollectorLoaded) return; // guard against double-injection
   window.__moCollectorLoaded = true;
 
-  const MAX_CONSECUTIVE_MISSES = 30;
-  const RESULT_TIMEOUT_MS = 20000; // max wait for an in-place result
-  const POLL_INTERVAL_MS = 300;
-  const DELAY_BETWEEN_SEARCHES_MS = 1500; // be polite to the state's server
   const STORAGE_KEY = 'moCollectorState';
-  const NUM_LENGTH = 9; // numeric part of charter numbers, zero-padded
-  const DEFAULT_PREFIX = 'LC';
+  const DETAIL_BASE = 'https://bsd.sos.mo.gov/BusinessEntity/BusinessEntityDetail.aspx';
+  const FETCH_TIMEOUT_MS = 20000; // abort a single request after this → treated as an error
+  const DELAY_MS = 1000; // normal pause between detail fetches
+  const LONG_DELAY_MS = 15000; // longer breather to dodge rate-limiting…
+  const LONG_DELAY_EVERY = 25; // …taken once every this many fetches
+  const ERROR_PAUSE_MS = 20000; // back off this long after a fetch error, then retry the SAME id
+  const CHALLENGE_PAUSE_MS = 20000; // wait this long while a Cloudflare verification is up, then retry the SAME id
 
   const defaultState = () => ({
     running: false,
-    prefix: DEFAULT_PREFIX,
     baseNumber: null,
-    currentNumber: null, // numeric part as an integer; padded when typed
-    pendingQuery: null, // full charter no. of a search resolving after reload
-    retriedQuery: null, // query already re-submitted once after a stale response
+    currentNumber: null, // internal entity ID as an integer
     missStreak: 0,
     found: 0,
     saved: 0,
@@ -47,12 +48,13 @@
     errors: 0,
     lastMessage: 'Idle',
     finishedReason: null,
+    processed: 0, // completed fetches this run (drives the every-N long pause)
   });
 
   let state = defaultState();
   let loopToken = 0; // incremented on stop so an in-flight loop exits
 
-  const charterNo = (n) => state.prefix + String(n).padStart(NUM_LENGTH, '0');
+  const clean = (v) => (v == null ? '' : String(v).replace(/\s+/g, ' ').trim());
 
   // ---------- messaging with popup ----------
 
@@ -73,12 +75,8 @@
     }
   });
 
-  function persist() {
-    chrome.storage.local.set({ [STORAGE_KEY]: state });
-  }
-
   function broadcast(logLine) {
-    persist();
+    chrome.storage.local.set({ [STORAGE_KEY]: state });
     // Popup may be closed; ignore "no receiver" errors.
     chrome.runtime
       .sendMessage({ type: 'PROGRESS', state, logLine })
@@ -89,23 +87,19 @@
 
   function startRun(rawBase) {
     if (state.running) return;
-    // Accept "LC014734325", "lc14734325" or plain "14734325".
-    const match = String(rawBase ?? '')
-      .trim()
-      .toUpperCase()
-      .match(/^([A-Z]{0,4})\s*0*(\d{1,9})$/);
-    if (!match) {
-      state.lastMessage = 'Invalid start number';
-      broadcast('Invalid start number (expected e.g. LC014734325)');
+    const digits = String(rawBase ?? '').replace(/\D/g, '');
+    const baseNumber = Number(digits);
+    if (!digits || !Number.isSafeInteger(baseNumber) || baseNumber <= 0) {
+      state.lastMessage = 'Invalid start id';
+      broadcast('Invalid entity ID (expected digits, e.g. 5144962)');
       return;
     }
     state = defaultState();
     state.running = true;
-    state.prefix = match[1] || DEFAULT_PREFIX;
-    state.baseNumber = Number(match[2]);
-    state.currentNumber = state.baseNumber;
-    state.lastMessage = `Starting at ${charterNo(state.baseNumber)}`;
-    broadcast(`Run started at ${charterNo(state.baseNumber)}`);
+    state.baseNumber = baseNumber;
+    state.currentNumber = baseNumber;
+    state.lastMessage = `Starting at id ${baseNumber}`;
+    broadcast(`Run started at id ${baseNumber}`);
     runLoop(++loopToken);
   }
 
@@ -113,73 +107,73 @@
     if (!state.running) return;
     loopToken++;
     state.running = false;
-    state.pendingQuery = null;
     state.finishedReason = reason;
     state.lastMessage = reason;
     broadcast(reason);
   }
 
   async function runLoop(token) {
+    // No miss limit: the run continues until stopped from the popup.
     while (state.running && token === loopToken) {
-      if (state.missStreak >= MAX_CONSECUTIVE_MISSES) {
-        stopRun(
-          `Done: ${MAX_CONSECUTIVE_MISSES} consecutive empty results ` +
-            `(last try ${charterNo(state.currentNumber - 1)}).`
-        );
-        return;
-      }
+      const id = String(state.currentNumber);
+      state.lastMessage = `Fetching id ${id} (miss streak ${state.missStreak})`;
+      broadcast(`Fetching id ${id}…`);
 
-      const query = charterNo(state.currentNumber);
-      state.lastMessage = `Searching ${query} (miss streak ${state.missStreak}/${MAX_CONSECUTIVE_MISSES})`;
-      broadcast(`Searching ${query}…`);
-
-      let outcome;
+      let outcome = null;
       try {
-        outcome = await searchAndWait(query, token);
+        outcome = await fetchAndParse(id);
       } catch (err) {
         state.errors++;
-        broadcast(`Error on ${query}: ${err.message}`);
-        outcome = null;
+        broadcast(`Error on ${id}: ${err.message}`);
       }
 
       if (token !== loopToken) return; // stopped while waiting
-      // If the search triggered a full page reload, this script instance is
-      // gone before we get here — the resume path below picks it up.
 
-      // 'stale' = the results area never changed, i.e. the page never
-      // answered this search. Re-submit it once instead of recording a
-      // bogus miss against leftover rows.
-      if (outcome === 'stale' && state.retriedQuery !== query) {
-        state.retriedQuery = query;
-        state.pendingQuery = null;
-        broadcast(`No response for ${query} — retrying once`);
-        await sleep(DELAY_BETWEEN_SEARCHES_MS);
+      if (outcome === 'challenge') {
+        // Cloudflare verification is showing. Do NOT fetch/advance while it runs
+        // — wait it out (the user completes it in the browser tab, which sets the
+        // clearance cookie) and retry the SAME id. Never counts as a miss.
+        broadcast(
+          `Cloudflare verification detected [${state.lastChallengeMarker || 'marker?'}] — pausing. ` +
+            `Complete it in the browser tab; retrying id ${id} in ${Math.round(CHALLENGE_PAUSE_MS / 1000)}s…`
+        );
+        await sleep(CHALLENGE_PAUSE_MS);
+        continue; // re-fetch the same id
+      }
+
+      if (outcome === 'error') {
+        // Network/HTTP/timeout failure — back off and retry the SAME id.
+        state.errors++;
+        broadcast(`Fetch error on id ${id} — retrying in ${Math.round(ERROR_PAUSE_MS / 1000)}s`);
+        await sleep(ERROR_PAUSE_MS);
         continue;
       }
 
-      await handleOutcome(outcome && typeof outcome === 'object' ? outcome : null, query);
-      await sleep(DELAY_BETWEEN_SEARCHES_MS);
+      if (outcome) {
+        state.missStreak = 0;
+        state.found++;
+        await saveRow(outcome, id);
+      } else {
+        state.missStreak++;
+        broadcast(`No data for id ${id} (streak ${state.missStreak})`);
+      }
+
+      state.currentNumber++;
+      state.processed++;
+      broadcast(null);
+      await sleep(interSearchDelay());
     }
   }
 
-  /** Records a hit/miss for `query` and advances to the next number. */
-  async function handleOutcome(data, query) {
-    if (data && data.fileNumber === query) {
-      state.missStreak = 0;
-      state.found++;
-      await saveRecord(data, query);
-    } else {
-      state.missStreak++;
-      broadcast(`No data for ${query} (streak ${state.missStreak}/${MAX_CONSECUTIVE_MISSES})`);
+  function interSearchDelay() {
+    if (state.processed > 0 && state.processed % LONG_DELAY_EVERY === 0) {
+      return LONG_DELAY_MS;
     }
-    state.currentNumber++;
-    state.pendingQuery = null;
-    state.retriedQuery = null;
-    broadcast(null);
+    return DELAY_MS;
   }
 
-  async function saveRecord(data, query) {
-    const payload = { ...data, category: 'mo', searchedNumber: query };
+  async function saveRow(row, id) {
+    const payload = { ...row, category: 'mo', searchedNumber: id };
     try {
       const resp = await chrome.runtime.sendMessage({
         type: 'SAVE_BUSINESS',
@@ -188,320 +182,286 @@
       if (resp && resp.ok) {
         if (resp.duplicate) {
           state.duplicates++;
-          broadcast(`Hit ${query}: "${data.name}" — already in backend, skipped`);
+          broadcast(`Hit ${id}: "${row.name}" — already in backend, skipped`);
         } else {
           state.saved++;
-          broadcast(`Hit ${query}: "${data.name}" — saved`);
+          broadcast(`Hit ${id}: "${row.name}" — saved`);
         }
       } else {
         state.errors++;
-        broadcast(`Hit ${query}: "${data.name}" — backend error: ${resp && resp.error}`);
+        broadcast(`Hit ${id}: "${row.name}" — backend error: ${resp && resp.error}`);
       }
     } catch (err) {
       state.errors++;
-      broadcast(`Hit ${query}: backend unreachable (${err.message})`);
+      broadcast(`Hit ${id}: backend unreachable (${err.message})`);
     }
   }
 
-  // ---------- page automation ----------
+  // ---------- detail fetch + parse ----------
 
-  const getIdInput = () => document.querySelector('input[id$="tbBusinessID"]');
+  async function fetchAndParse(id) {
+    const html = await fetchDetailHtml(id);
+    if (html === 'error') return 'error'; // transient → retry same id
+    if (html === 'challenge') return 'challenge'; // Cloudflare verification → wait, retry same id
+    if (html === 'miss') return null; // 404 → no entity at this id → skip
+    return parseDetail(html, id);
+  }
 
-  function getSearchButton() {
-    // The live page's search control is NOT an <input>/<button> — it is a
-    // styled link: <a id="..._stdbtnSearch_LinkStandardButton"
-    // class="standard-button" href="javascript:WebForm_DoPostBackWithOptions(...)">.
-    const explicit =
-      document.querySelector('a[id$="stdbtnSearch_LinkStandardButton"]') ||
-      document.querySelector('a[id*="stdbtnSearch"][href^="javascript:"]') ||
-      document.querySelector('input[id$="btnSearch"]') ||
-      document.querySelector('a[id$="btnSearch"]') ||
-      document.querySelector('input[id$="SearchButton"]');
-    if (explicit) return explicit;
-    // Generic fallbacks: a "standard button" link or any submit-ish control
-    // labelled "Search".
-    return (
-      [...document.querySelectorAll('a.standard-button')].find(
-        (a) => /search/i.test(a.title || '') || /\bsearch\b/i.test(a.textContent || '')
-      ) ||
-      [...document.querySelectorAll('input[type="submit"], input[type="button"], button')].find(
-        (b) => /^search$/i.test((b.value || b.textContent || '').trim())
-      ) ||
-      null
+  /** A real MO entity-detail page carries these unmistakable markers. If any is
+   *  present the body is genuine content and must NEVER be read as a challenge
+   *  or a miss — this is the guard against false "Cloudflare detected" pauses on
+   *  valid pages. */
+  function looksLikeDetailPage(text) {
+    return /ppBEDetail|beDetailTopPanel|swFieldLabel|Charter No\.|(?:Limited Liability Company|Corporation|Fictitious Name|Limited Partnership|Nonprofit)\s+Details\s+as\b|Business Entity Detail/i.test(
+      String(text || '')
     );
   }
 
-  /**
-   * Fires the search exactly like a real user click. The button's href is
-   * "javascript:WebForm_DoPostBackWithOptions(...)", which sets
-   * __EVENTTARGET to the button and runs the vgBESearch validators before
-   * posting back. WebForm_* only exists in the page world, so the href body
-   * is executed via an injected inline script (same technique
-   * setBusinessId() uses for $find); a content-script .click() on a
-   * javascript: link is not guaranteed to run it.
-   */
-  function triggerSearch(button) {
-    const href = button.getAttribute('href') || '';
-    if (button.tagName === 'A' && /^javascript:/i.test(href)) {
-      const code = href.replace(/^javascript:/i, '');
-      const script = document.createElement('script');
-      script.textContent = 'try{' + code + '}catch(e){}';
-      (document.head || document.documentElement).appendChild(script);
-      script.remove();
-      return;
-    }
-    button.click();
+  /** Returns the Cloudflare / Turnstile challenge marker found in a body, or
+   *  null. Returning the actual matched marker (not just a boolean) lets the
+   *  loop report WHY it paused, so a false positive is visible. */
+  function cloudflareMarker(text) {
+    const m = String(text || '').match(
+      /just a moment|checking your browser|checking if the site connection is secure|needs to review the security of your connection|enable javascript and cookies to continue|attention required!? \| cloudflare|cf-browser-verification|challenge-platform|__cf_chl|cf_chl_opt|challenges\.cloudflare\.com|cf-turnstile/i
+    );
+    return m ? m[0] : null;
   }
 
-  /** Waits for the Business ID input to be present on the page. */
-  async function ensureSearchForm() {
-    const deadline = Date.now() + 10000;
-    while (Date.now() < deadline) {
-      if (getIdInput()) return true;
-      await sleep(POLL_INTERVAL_MS);
-    }
-    return false;
-  }
-
-  /**
-   * Runs one search and waits for its outcome on this page instance.
-   * Returns the extracted first grid row on a hit, 'norecords' on a fresh
-   * empty result, 'stale' when the results area never changed (the search
-   * never fired/answered — retried once by the caller).
-   * If the site responds with a full page reload, the navigation kills this
-   * script — `pendingQuery` (persisted before submitting) lets the fresh
-   * instance evaluate the result.
-   */
-  async function searchAndWait(query, token) {
-    if (!(await ensureSearchForm())) {
-      throw new Error('Business ID field not found — is this the BESearch page?');
-    }
-
-    const input = getIdInput();
-
-    // Snapshot the results area so leftovers from the previous search are
-    // never mistaken for this search's response (the old grid / "no records"
-    // message stays in the DOM until the postback lands).
-    const gridBefore = getResultsGrid();
-    const sigBefore = resultsSignature();
-
-    // Mark the in-flight search BEFORE submitting, so a full-page postback
-    // can be resumed.
-    state.pendingQuery = query;
-    persist();
-
-    // Preferred path: the background worker types the value AND clicks the
-    // search button in the page's MAIN world (chrome.scripting). That makes
-    // the postback indistinguishable from a manual search, leaves no gap
-    // between typing and submitting (so Telerik can't revert the value in
-    // the meantime), and cannot be blocked by the page's CSP the way an
-    // injected inline <script> can.
-    let submitted = false;
+  /** One detail GET. Returns:
+   *   - the HTML text on success,
+   *   - 'miss'  when there's no entity at this id → skip, no retry. This covers
+   *     a 404 AND the site's HTTP-200 "The specified URL cannot be found." page,
+   *     which it serves for missing/invalid ids.
+   *   - 'error' on any other failure (network, timeout, other non-2xx). */
+  async function fetchDetailHtml(id) {
+    const url = `${DETAIL_BASE}?page=beSearch&ID=${encodeURIComponent(id)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let resp;
     try {
-      const btn = getSearchButton();
-      const resp = await chrome.runtime.sendMessage({
-        type: 'SUBMIT_SEARCH',
-        inputId: input.id,
-        value: query,
-        buttonId: (btn && btn.id) || '',
+      resp = await fetch(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'text/html, */*' },
+        signal: controller.signal,
       });
-      submitted = !!(resp && resp.ok);
-      if (!submitted && resp && resp.error) {
-        broadcast(`Page-world submit failed (${resp.error}) — using in-page fallback`);
-      }
     } catch {
-      // Background unreachable — fall through to the in-page fallback.
+      return 'error';
+    } finally {
+      clearTimeout(timer);
     }
+    if (resp.status === 404) return 'miss'; // no entity at this id → skip
 
-    if (!submitted) {
-      setBusinessId(input, query);
-      await sleep(150);
-      const button = getSearchButton();
-      if (button) {
-        triggerSearch(button);
-      } else {
-        // Fall back to Enter, which the page maps to the default search button
-        // (WebForm_FireDefaultButton). NEVER call form.submit()/requestSubmit()
-        // here: a bare submit posts back without __EVENTTARGET, so the server
-        // ignores the search and re-renders the PREVIOUS results from
-        // ViewState — the page reloads showing the old list.
-        const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-        input.dispatchEvent(new KeyboardEvent('keydown', opts));
-        input.dispatchEvent(new KeyboardEvent('keypress', opts));
-        input.dispatchEvent(new KeyboardEvent('keyup', opts));
-      }
+    let text;
+    try {
+      text = await resp.text();
+    } catch {
+      return 'error';
     }
+    // POSITIVE guard FIRST: a genuine entity-detail page is real content, full
+    // stop — never a challenge, never a miss — even if a CDN put an odd status
+    // on it. This is what stops false "Cloudflare detected" pauses on the valid
+    // pages that were being skipped.
+    if (looksLikeDetailPage(text)) return text;
 
-    // Poll for an in-place (AJAX) result.
-    const deadline = Date.now() + RESULT_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      if (token !== loopToken) return null;
-      // A row can only match `query` if it is this search's response, so
-      // accepting it immediately is safe.
-      const data = extractFirstRow();
-      if (data && data.fileNumber === query) return data;
-      // A "no records" message is only trustworthy once the results area
-      // has actually changed since we clicked — otherwise it is the
-      // previous search's leftover and the real response (possibly a hit)
-      // hasn't arrived yet.
-      if (
-        (getResultsGrid() !== gridBefore || resultsSignature() !== sigBefore) &&
-        hasNoRecordsMessage()
-      ) {
-        return 'norecords';
-      }
-      await sleep(POLL_INTERVAL_MS);
+    // "The specified URL cannot be found." → the id has no entity, even though
+    // the server answers 200. Treat as a miss (skip), not a hit or an error.
+    if (/specified URL cannot be found/i.test(text)) return 'miss';
+
+    // Only now, on a body that is neither a real detail page nor a known miss,
+    // do we consider a Cloudflare bot-verification page (often served with
+    // 403/503). Record the marker so the pause message can show it.
+    const marker = cloudflareMarker(text);
+    if (marker) {
+      state.lastChallengeMarker = `${marker} · HTTP ${resp.status}`;
+      return 'challenge';
     }
-    // Timed out and the results area never changed: the search never fired
-    // (or never answered). The caller retries once before counting a miss.
-    return 'stale';
+    if (resp.status === 403 || resp.status === 503) return 'error'; // transient block → retry same id
+    if (!resp.ok) return 'error';
+    return text;
   }
 
+
   /**
-   * Types the charter number the way this page expects. The Business ID box
-   * is a Telerik RadTextBox: on postback the server reads its value from the
-   * hidden *_ClientState field (kept in sync by Telerik's client code), NOT
-   * from the visible input. Setting .value alone therefore submits an empty
-   * search — which is why a manual click works (the real blur lets Telerik
-   * sync the value) while a scripted one returns nothing. Sync all three
-   * places: the visible input, the Telerik client object ($find, run in the
-   * page world — the site's CSP allows inline scripts), and ClientState.
+   * Reads a field-value element's full text: <br> and block elements
+   * (div/p/li/tr) become line breaks, so a multi-line address/agent value keeps
+   * its structure for the address parser.
    */
-  function setBusinessId(input, value) {
-    input.focus();
-    input.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
-    input.value = value;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('keyup', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
-
-    const script = document.createElement('script');
-    script.textContent =
-      'try{var c=window.$find&&$find(' +
-      JSON.stringify(input.id) +
-      ');if(c&&c.set_value)c.set_value(' +
-      JSON.stringify(value) +
-      ');}catch(e){}';
-    (document.head || document.documentElement).appendChild(script);
-    script.remove();
-
-    // Belt and braces in case $find isn't available: write the ClientState
-    // JSON the server-side control parses on postback.
-    const clientState = document.getElementById(input.id + '_ClientState');
-    if (clientState) {
-      clientState.value = JSON.stringify({
-        enabled: true,
-        emptyMessage: '',
-        validationText: value,
-        valueAsString: value,
-        lastSetTextBoxValue: value,
+  function valueText(el) {
+    let out = '';
+    const walk = (node) => {
+      node.childNodes.forEach((n) => {
+        if (n.nodeType === 3) {
+          out += n.textContent;
+        } else if (n.nodeName === 'BR') {
+          out += '\n';
+        } else {
+          const block = /^(DIV|P|LI|TR)$/.test(n.nodeName);
+          if (block) out += '\n';
+          walk(n);
+          if (block) out += '\n';
+        }
       });
-    }
+    };
+    walk(el);
+    return out.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n+/g, '\n').trim();
   }
-
-  const getResultsGrid = () =>
-    document.querySelector('table[id$="SearchResultGrid_ctl00"]');
-
-  /** Cheap fingerprint of the results area, used to detect a fresh response. */
-  function resultsSignature() {
-    const grid = getResultsGrid();
-    const noRec = document.querySelector('.rgNoRecords');
-    return (
-      (grid ? grid.rows.length + ':' + cellText(grid.rows[1]) : 'nogrid') +
-      '|' +
-      (noRec && noRec.offsetParent !== null ? 'norec' : '')
-    );
-  }
-
-  function hasNoRecordsMessage() {
-    // Telerik RadGrid renders a "No records to display." row when empty.
-    const noRec = document.querySelector('.rgNoRecords');
-    if (noRec && noRec.offsetParent !== null) return true;
-    // Look only inside the results grid container — body-wide text would
-    // match static page copy and misreport every search as empty.
-    const grid = document.querySelector('div[id$="SearchResultGrid"]');
-    const text = grid ? grid.innerText : '';
-    return /no records|no results|did not match|nothing matched/i.test(text);
-  }
-
-  const cellText = (cell) => (cell ? cell.textContent.replace(/\s+/g, ' ').trim() : '');
 
   /**
-   * Extracts the first data row of the results grid, if present.
-   * Column layout (per the live markup): 0-2 hidden, 3 Business Name,
-   * 4 Charter No., 5 Type, 6 Status, 7 hidden, 8 Created, 9 Registered Agent.
+   * Parses the detail HTML into the standard record shape, or null on a miss.
+   *
+   * STRUCTURE-AWARE: MO renders each field as a label span (class "swFieldLabel")
+   * in one grid cell, with its value (class "swLabelDetailsBlack") in the NEXT
+   * cell. We read only those, so the RadTabStrip tab headers (class "rtsTxt":
+   * "Business Address", "Owners", …) can NEVER be mistaken for fields — that tab
+   * text is exactly what used to leak into the address column.
    */
-  function extractFirstRow() {
-    const row = document.querySelector(
-      'table[id$="SearchResultGrid_ctl00"] > tbody > tr.rgRow, ' +
-        'table[id$="SearchResultGrid_ctl00"] > tbody > tr.rgAltRow'
-    );
-    if (!row) return null;
-    const cells = row.querySelectorAll('td');
-    if (cells.length < 10) return null;
+  function parseDetail(html, id) {
+    if (!html) return null;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    // The summary lives in the General panel (pGeneral). Scope there (fall back
+    // to the whole detail panel); either way we only ever read swFieldLabel cells.
+    const scope =
+      doc.querySelector('[id$="pGeneral"]') ||
+      doc.querySelector('[id$="ppBEDetail"]') ||
+      doc.getElementById('page-content') ||
+      doc.body;
+    if (!scope) return null;
 
-    const name = cellText(cells[3]);
-    const fileNumber = cellText(cells[4]).toUpperCase();
-    if (!name || !fileNumber) return null;
+    const norm = (s) => clean(s).replace(/[:.]+$/, '').toLowerCase();
+    const fields = {};
+    scope.querySelectorAll('span.swFieldLabel').forEach((labelEl) => {
+      const label = norm(labelEl.textContent);
+      if (!label || label in fields) return; // first occurrence wins
+      // Label sits in a "col-* text-right" cell; the value is the next sibling
+      // cell, which holds a .swLabelDetailsBlack element (or is one itself).
+      const labelCell = labelEl.closest('div');
+      const valueCell = labelCell && labelCell.nextElementSibling;
+      if (!valueCell) return;
+      const valueEl = valueCell.querySelector('.swLabelDetailsBlack') || valueCell;
+      fields[label] = valueText(valueEl);
+    });
+    const get = (k) => fields[k] || '';
+
+    const name = get('name(s)') || get('name'); // "Name(s)" or "Name" by entity type
+    const charter = get('charter no').replace(/\s+/g, '').toUpperCase();
+    if (!name && !charter) return null; // no entity at this id → miss
+
+    // Address: the label varies by entity type — "Principal Office Address" (LLC),
+    // "Business Address" (Fictitious Name), … — and the value is a
+    // "street<br>City, ST ZIP" block. Take the first one present.
+    let addr = null;
+    for (const k of ['principal office address', 'business address', 'office address', 'mailing address']) {
+      if (fields[k]) {
+        addr = parseMoAddress([fields[k]]);
+        if (addr) break;
+      }
+    }
+
+    // Registered-agent value is "Agent Name<br>street<br>City, ST ZIP" — the name
+    // is the first line (the agent's own address never touches the entity address).
+    const registeredAgent = (get('registered agent').split('\n')[0] || '').trim();
 
     return {
-      fileNumber,
-      name,
+      fileNumber: charter || `ID${id}`,
+      name: name || '(name not parsed)',
       formerName: '',
-      initialFilingDate: cellText(cells[8]), // "Created" date
-      status: cellText(cells[6]),
-      entityType: cellText(cells[5]),
-      formedIn: 'MISSOURI',
-      address: '',
-      city: '',
-      state: '',
-      zip: '',
-      registeredAgent: cellText(cells[9]),
+      nameType: '',
+      initialFilingDate: get('date formed'),
+      status: get('status'),
+      entityType: get('type'),
+      formedIn: get('home state') || 'MISSOURI',
+      address: addr ? addr.full : '',
+      street: addr ? addr.street : '',
+      city: addr ? addr.city : '',
+      state: addr ? addr.state : '',
+      zip: addr ? addr.zip : '',
+      registeredAgent,
     };
   }
 
-  // ---------- resume after a full-page postback / reload ----------
+  /**
+   * Parses MO address line(s) into { street, city, state, zip, full }. Robust to
+   * the several shapes the site renders: separate field tokens
+   * (["4954 Logan Ave","Kansas City","MO","64136","1164"]), formatted lines
+   * (["4954 Logan Ave","Kansas City,, MO 64136-1164"]), a single
+   * "street, City, ST ZIP" string, a split +4 extension, double commas, and a
+   * trailing country / "(Principal Office)" qualifier. Returns null if empty.
+   */
+  function parseMoAddress(lines) {
+    if (!lines || !lines.length) return null;
+    // Flatten to tokens: split each line on commas too, drop "(…)" qualifiers.
+    let tokens = [];
+    lines.forEach((l) =>
+      String(l)
+        .split(/[\n,]/) // <br>-newlines AND commas both separate address parts
+        .forEach((p) => {
+          const t = clean(p).replace(/\s*\([^)]*\)\s*$/, '').trim();
+          if (t) tokens.push(t);
+        })
+    );
+    // Drop country tokens.
+    tokens = tokens.filter(
+      (t) => !/^(usa|u\.s\.a\.?|united states(?: of america)?|us)$/i.test(t)
+    );
+    if (!tokens.length) return null;
+
+    let zip = '';
+    let state = '';
+    // Scan from the end for the ZIP (and grab the 2-letter state if it's glued
+    // onto the zip in one token, e.g. "MO 64136-1164").
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      let m = tokens[i].match(/^([A-Za-z]{2})\s+(\d{5})(?:-?(\d{4}))?$/);
+      if (m) {
+        state = m[1].toUpperCase();
+        zip = m[3] ? `${m[2]}-${m[3]}` : m[2];
+        tokens.splice(i, 1);
+        break;
+      }
+      m = tokens[i].match(/^(\d{5})(?:-(\d{4}))?$/);
+      if (m) {
+        if (!m[2] && /^\d{4}$/.test(tokens[i + 1] || '')) {
+          zip = `${m[1]}-${tokens[i + 1]}`; // 5-digit zip + separate +4 token
+          tokens.splice(i, 2);
+        } else {
+          zip = m[2] ? `${m[1]}-${m[2]}` : m[1];
+          tokens.splice(i, 1);
+        }
+        break;
+      }
+    }
+    // State: the last lone 2-letter token, if not already found with the zip.
+    if (!state) {
+      for (let i = tokens.length - 1; i >= 0; i--) {
+        if (/^[A-Za-z]{2}$/.test(tokens[i])) {
+          state = tokens[i].toUpperCase();
+          tokens.splice(i, 1);
+          break;
+        }
+      }
+    }
+    // City = last remaining token; everything before it is the street.
+    const city = tokens.length ? tokens.pop() : '';
+    const street = tokens.join(', ');
+    if (!street && !city && !state && !zip) return null;
+    // Format like a US address: "street, City, ST ZIP".
+    const cityStateZip = [city, [state, zip].filter(Boolean).join(' ')]
+      .filter(Boolean)
+      .join(', ');
+    const full = [street, cityStateZip].filter(Boolean).join(', ');
+    return { street, city, state, zip, full };
+  }
+
+  // ---------- resume after a manual page reload ----------
 
   chrome.storage.local.get(STORAGE_KEY).then((stored) => {
     const prev = stored && stored[STORAGE_KEY];
-    if (!prev || !prev.running) return;
-    state = { ...defaultState(), ...prev, running: true };
-    const token = ++loopToken;
-
-    setTimeout(async () => {
-      if (token !== loopToken || !state.running) return;
-      if (state.pendingQuery) {
-        // This page load is the response to a search we submitted. Give the
-        // page a few seconds to show either a result row or the "no records"
-        // message before judging it a miss.
-        const query = state.pendingQuery;
-        const deadline = Date.now() + 8000;
-        let data = null;
-        while (Date.now() < deadline && token === loopToken && state.running) {
-          data = extractFirstRow();
-          if ((data && data.fileNumber === query) || hasNoRecordsMessage()) break;
-          await sleep(POLL_INTERVAL_MS);
-        }
-        if (token !== loopToken || !state.running) return;
-        const hit = data && data.fileNumber === query;
-        if (!hit && !hasNoRecordsMessage() && state.retriedQuery !== query) {
-          // The reloaded page shows neither this query's row nor "no
-          // records" — it is a previous search's grid (the postback did not
-          // carry the query). Re-submit the same number once instead of
-          // recording a miss against stale rows.
-          state.retriedQuery = query;
-          state.pendingQuery = null;
-          broadcast(`Stale results after reload for ${query} — retrying`);
-        } else {
-          await handleOutcome(hit ? data : null, query);
-        }
-        await sleep(DELAY_BETWEEN_SEARCHES_MS);
-      } else {
-        broadcast(`Resumed at ${charterNo(state.currentNumber)}`);
-      }
-      if (token === loopToken && state.running) runLoop(token);
-    }, 800); // give the page a moment to finish rendering
+    if (prev && prev.running) {
+      state = { ...defaultState(), ...prev, running: true };
+      state.lastMessage = `Resumed at id ${state.currentNumber} after page reload`;
+      broadcast(state.lastMessage);
+      setTimeout(() => runLoop(++loopToken), 1500);
+    }
   });
 
   function sleep(ms) {

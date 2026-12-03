@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "OH Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches businesssearch.ohiosos.gov entities by incrementing entity numbers and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://businesssearch.ohiosos.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://businesssearch.ohiosos.gov/*"
+      ],
+      "js": [
+        "main-world.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://businesssearch.ohiosos.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "OH Business Search Collector"
+  }
+}

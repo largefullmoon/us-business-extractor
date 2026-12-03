@@ -11,15 +11,16 @@
   </header>
 
   <div id="wrongPage" class="warning hidden">
-    Open <strong>bsd.sos.in.gov/publicbusinesssearch</strong> in the active tab to use this extension.
+    Open <strong>inbiz.in.gov/business-search</strong> in the active tab to use this extension.
   </div>
 
   <section class="controls">
-    <label for="startNumber">Start business ID</label>
-    <input type="text" id="startNumber" inputmode="numeric" maxlength="15" placeholder="e.g. 202606042007321" />
+    <label for="startNumber">Start Business ID (15 digits)</label>
+    <input type="text" id="startNumber" inputmode="numeric" maxlength="15" placeholder="e.g. 202610232050072" />
     <div class="buttons">
       <button id="startBtn" class="primary">Start</button>
       <button id="stopBtn" class="danger" disabled>Stop</button>
+      <button id="exportBtn" class="secondary">Export CSV</button>
     </div>
   </section>
 

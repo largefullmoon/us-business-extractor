@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "IL Business Search Collector",
+  "version": "1.1.0",
+  "description": "Searches apps.ilsos.gov by File Number through the site's own search page, opens each result's details and saves them to the local backend.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "tabs",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://apps.ilsos.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://apps.ilsos.gov/businessentitysearch/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "IL Business Search Collector"
+  }
+}

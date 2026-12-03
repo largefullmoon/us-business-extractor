@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "MD Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches Maryland Business Express by incrementing Department IDs and saves results to the local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://egov.maryland.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://egov.maryland.gov/BusinessExpress/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MD Business Search Collector"
+  }
+}

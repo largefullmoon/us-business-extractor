@@ -18,6 +18,7 @@ const els = {
   startNumber: document.getElementById('startNumber'),
   startBtn: document.getElementById('startBtn'),
   stopBtn: document.getElementById('stopBtn'),
+  exportBtn: document.getElementById('exportBtn'),
   statCurrent: document.getElementById('statCurrent'),
   statFound: document.getElementById('statFound'),
   statSaved: document.getElementById('statSaved'),
@@ -139,4 +140,42 @@ function appendLog(line, cls) {
   if (cls) div.className = cls;
   els.log.appendChild(div);
   els.log.scrollTop = els.log.scrollHeight;
+}
+
+// ---------- CSV export ----------
+
+els.exportBtn.addEventListener('click', async () => {
+  els.exportBtn.disabled = true;
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: 'EXPORT_CSV' });
+    if (!resp || !resp.ok) {
+      throw new Error((resp && resp.error) || 'No response from background');
+    }
+    if (resp.count === 0) {
+      appendLog('Nothing to export yet — no saved records.', 'miss');
+      return;
+    }
+    downloadCsv(resp.csv, resp.filename);
+    appendLog(
+      `Exported ${resp.count != null ? resp.count : 'all'} records to ${resp.filename}`,
+      'hit'
+    );
+  } catch (err) {
+    appendLog(`Export failed: ${err.message}`, 'error');
+  } finally {
+    els.exportBtn.disabled = false;
+  }
+});
+
+/** Hands the CSV text to the browser as a regular .csv file download. */
+function downloadCsv(csv, filename) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

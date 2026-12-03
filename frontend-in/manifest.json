@@ -1,27 +1,25 @@
 {
   "manifest_version": 3,
   "name": "IN Business Search Collector",
-  "version": "1.0.0",
-  "description": "Searches bsd.sos.in.gov business entities by incrementing business IDs and saves results to a local backend. Auto-clicks the reCAPTCHA checkbox.",
-  "permissions": ["storage", "activeTab"],
-  "host_permissions": ["http://148.230.90.86:4123/*"],
+  "version": "2.0.0",
+  "description": "Opens inbiz.in.gov business detail pages by incrementing Business IDs and saves the results to the local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://inbiz.in.gov/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://bsd.sos.in.gov/*"],
+      "matches": ["https://inbiz.in.gov/*"],
       "js": ["content.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://www.google.com/recaptcha/*",
-        "https://recaptcha.net/recaptcha/*",
-        "https://www.recaptcha.net/recaptcha/*"
-      ],
-      "js": ["recaptcha.js"],
-      "all_frames": true,
       "run_at": "document_idle"
     }
   ],

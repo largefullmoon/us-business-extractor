@@ -185,6 +185,7 @@
 
   const getIdInput = () => document.getElementById('MainContent_txtIdentificationNumber');
   const getIdRadio = () => document.getElementById('MainContent_rdoByIdentification');
+  const getNameRadio = () => document.getElementById('MainContent_rdoByEntityName');
 
   function getSearchButton() {
     return (
@@ -208,13 +209,60 @@
   async function ensureSearchForm() {
     if (getIdInput()) return true;
     const newSearch = getNewSearchButton();
-    if (newSearch) newSearch.click(); // may postback in place or navigate
+    if (newSearch) {
+      newSearch.click(); // may postback in place or navigate
+      await sleep(2500); // 2.5s for each new search to bring the form back up
+    }
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       if (getIdInput()) return true;
       await sleep(POLL_INTERVAL_MS);
     }
     return false; // if it navigated, the resume path takes over
+  }
+
+  /**
+   * Re-arms the "Identification number" search AND clears any leftover error /
+   * "no records" message from the PREVIOUS search.
+   *
+   * The id radio stays checked after a search, so simply clicking it again
+   * fires no onclick and no postback — the stale message survives, and the next
+   * search's poll loop reads it and wrongly skips the number. Selecting the
+   * "Entity Name" radio first leaves the id radio UNCHECKED, so clicking the id
+   * radio now genuinely re-selects it and triggers its
+   * __doPostBack('ctl00$MainContent$rdoByIdentification','') — the server then
+   * re-renders a clean id-search form with no leftover message.
+   *
+   * Returns true once the id input is back and ready.
+   */
+  async function resetSearchMode(token) {
+    const nameRadio = getNameRadio();
+    if (nameRadio) {
+      nameRadio.checked = true; // deselect the id radio
+      nameRadio.click();
+      nameRadio.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(1000); // let the entity-name selection clear the old message
+    }
+    if (token !== loopToken) return false;
+
+    const idRadio = getIdRadio();
+    if (idRadio) {
+      idRadio.click(); // now fires __doPostBack → clean id-search form
+      idRadio.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    // Wait for the id-search postback to bring the (clean) id input back.
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      if (token !== loopToken) return false;
+      const input = getIdInput();
+      if (input && input.offsetParent !== null) {
+        await sleep(1000); // 1s settle after the form re-renders
+        return true;
+      }
+      await sleep(POLL_INTERVAL_MS);
+    }
+    return !!getIdInput();
   }
 
   /**
@@ -229,10 +277,11 @@
       throw new Error('Search form not found — is this the corp search page?');
     }
 
-    const radio = getIdRadio();
-    if (radio && !radio.checked) {
-      radio.click();
-      await sleep(300); // let any radio-change postback settle
+    // Re-arm id search and clear any leftover message from the previous number
+    // BEFORE typing, so the poll loop below can't read a stale result.
+    if (!(await resetSearchMode(token))) {
+      if (token !== loopToken) return null;
+      throw new Error('Identification field did not return after reset');
     }
 
     const input = getIdInput();
@@ -241,7 +290,7 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('keyup', { bubbles: true })); // page hooks onkeyup
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    await sleep(150);
+    await sleep(1000); // 1s after inputting the identification number
 
     // Mark the in-flight search BEFORE submitting, so a full-page postback
     // can be resumed.

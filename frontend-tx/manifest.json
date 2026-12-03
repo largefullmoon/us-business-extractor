@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "TX Franchise Tax Collector",
+  "version": "1.0.0",
+  "description": "Looks up Texas Comptroller franchise-tax accounts by incrementing Taxpayer IDs (API) and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://comptroller.texas.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://comptroller.texas.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TX Franchise Tax Collector"
+  }
+}

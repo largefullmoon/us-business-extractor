@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "ID Business Search Collector",
+  "version": "1.0.0",
+  "description": "Searches sosbiz.idaho.gov business records by incrementing file numbers (Page or API method) and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://sosbiz.idaho.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://sosbiz.idaho.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ID Business Search Collector"
+  }
+}

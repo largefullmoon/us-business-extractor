@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "TN Business Entity Collector",
+  "version": "1.0.0",
+  "description": "Looks up Tennessee SOS business entities by incrementing the detail Registration Id (API) and saves results to a local backend.",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://tncab.tnsos.gov/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://tncab.tnsos.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TN Business Entity Collector"
+  }
+}

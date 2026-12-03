@@ -3,15 +3,27 @@
   "name": "PA Business Search Collector",
   "version": "1.0.0",
   "description": "Searches file.dos.pa.gov business records by incrementing file numbers and saves results to a local backend.",
-  "permissions": ["storage", "activeTab"],
-  "host_permissions": ["http://148.230.90.86:4123/*"],
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://148.230.90.86:4123/*",
+    "https://file.dos.pa.gov/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://file.dos.pa.gov/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://file.dos.pa.gov/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
